@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Мини-Футбол</title>
+<style>
+  body { margin:0; background:#0d3b1e; display:flex; flex-direction:column; align-items:center;
+         font-family:Arial, sans-serif; color:#fff; user-select:none; }
+  #hud { display:flex; gap:40px; align-items:center; padding:10px; font-size:22px; font-weight:bold; }
+  #timer { font-size:20px; color:#ffe082; }
+  canvas { background:#2e7d32; border-radius:8px; box-shadow:0 0 20px rgba(0,0,0,.5); touch-action:none; }
+  #controls { display:none; gap:12px; padding:12px; }
+  #controls button { width:64px; height:64px; font-size:24px; border-radius:50%; border:none;
+                     background:rgba(255,255,255,.2); color:#fff; }
+  @media (pointer:coarse) { #controls { display:flex; } }
+  #msg { position:absolute; top:45%; font-size:42px; font-weight:bold; text-shadow:2px 2px 4px #000; }
+</style>
+</head>
+<body>
+<div id="hud"><span id="score">0 : 0</span><span id="timer">90</span></div>
+<canvas id="cv" width="900" height="560"></canvas>
+<div id="controls">
+  <button data-k="ArrowLeft">◀</button><button data-k="ArrowUp">▲</button>
+  <button data-k="ArrowDown">▼</button><button data-k="ArrowRight">▶</button>
+  <button data-k="Space">⚽</button>
+</div>
+<div id="msg" style="display:none"></div>
+
+<script>
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height, GOAL_H = 180, R_M = 11, R_P = 18;
+const goals = { blue: 0, red: 0 };
+let timeLeft = 90, running = true, lastKick = { blue: 0, red: 0 };
+
+const ball = { x: W/2, y: H/2, vx: 0, vy: 0 };
+const blue = { x: W*0.28, y: H/2, vx: 0, vy: 0 };
+const red  = { x: W*0.72, y: H/2, vx: 0, vy: 0 };
+const keys = {};
+
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code==='Space') e.preventDefault(); });
+addEventListener('keyup', e => keys[e.code] = false);
+document.querySelectorAll('#controls button').forEach(b => {
+  const k = b.dataset.k;
+  const on = ev => { ev.preventDefault(); keys[k] = true; };
+  const off = ev => { ev.preventDefault(); keys[k] = false; };
+  b.addEventListener('touchstart', on); b.addEventListener('touchend', off);
+  b.addEventListener('mousedown', on); b.addEventListener('mouseup', off);
+});
+
+function resetBall(dir) {
+  ball.x = W/2; ball.y = H/2; ball.vx = dir*2; ball.vy = 0;
+  blue.x = W*0.28; blue.y = H/2; blue.vx = blue.vy = 0;
+  red.x  = W*0.72; red.y  = H/2; red.vx = red.vy = 0;
+}
+
+function goal(who) {
+  goals[who]++;
+  document.getElementById('score').textContent = goals.blue + ' : ' + goals.red;
+  showMsg(who === 'blue' ? 'ГОЛ! Синие' : 'ГОЛ! Красные');
+  setTimeout(() => { hideMsg(); resetBall(who === 'blue' ? 1 : -1); }, 1200);
+}
+
+function showMsg(t) { const m = document.getElementById('msg'); m.textContent = t; m.style.display='block'; running = false; }
+function hideMsg() { document.getElementById('msg').style.display = 'none'; running = true; }
+
+function movePlayer(p, ix, iy, spd) {
+  p.vx += ix*spd; p.vy += iy*spd;
+  p.vx *= 0.85; p.vy *= 0.85;
+  p.x = Math.max(R_P, Math.min(W-R_P, p.x + p.vx));
+  p.y = Math.max(R_P, Math.min(H-R_P, p.y + p.vy));
+}
+
+function canKick(p, t) { return Date.now() - t > 500; }
+
+function update() {
+  if (!running) return;
+
+  // Синий игрок
+  let ix = (keys.ArrowRight||keys.KeyD?1:0) - (keys.ArrowLeft||keys.KeyA?1:0);
+  let iy = (keys.ArrowDown ||keys.KeyS?1:0) - (keys.ArrowUp  ||keys.KeyW?1:0);
+  movePlayer(blue, ix, iy, 0.9);
+  if (keys.Space && canKick(blue, lastKick.blue) && dist(blue, ball) < R_P + R_M + 12) {
+    const a = Math.atan2(ball.y - blue.y, ball.x - blue.x);
+    ball.vx += Math.cos(a)*10; ball.vy += Math.sin(a)*10;
+    lastKick.blue = Date.now();
+  }
+
+  // ИИ красного
+  let tx = ball.x, ty = ball.y;
+  if (ball.x > W/2 + 30) { tx -= 40; }               // заходит за мяч
+  const a2 = Math.atan2(ty - red.y, tx - red.x);
+  movePlayer(red, Math.cos(a2)*0.85, Math.sin(a2)*0.85, 0.9);
+  if (dist(red, ball) < R_P + R_M + 14 && canKick(red, lastKick.red)) {
+    const g = Math.atan2(H/2 - ball.y, 0 - ball.x);
+    const ag = a2 + (Math.sin(Date.now()/300)*0.2);  // лёгкая погрешность удара
+    ball.vx += Math.cos(ag)*9; ball.vy += Math.sin(ag)*9;
+    lastKick.red = Date.now();
+  }
+
+  // Столкновение игроков
+  const dp = dist(blue, red);
+  if (dp < R_P*2) {
+    const a = Math.atan2(red.y - blue.y, red.x - blue.x);
+    const push = (R_P*2 - dp)/2;
+    red.x += Math.cos(a)*push; red.y += Math.sin(a)*push;
+    blue.x -= Math.cos(a)*push; blue.y -= Math.sin(a)*push;
+  }
+
+  // Мяч: трение и движение
+  ball.vx *= 0.985; ball.vy *= 0.985;
+  ball.x += ball.vx; ball.y += ball.vy;
+
+  // Борта и штанги
+  if (ball.y < R_M || ball.y > H - R_M) { ball.vy *= -0.8; ball.y = ball.y < R_M ? R_M : H - R_M; }
+  const gTop = H/2 - GOAL_H/2, gBot = H/2 + GOAL_H/2;
+  if (ball.x < R_M) {
+    if (ball.y > gTop && ball.y < gBot) return goal('red');
+    ball.vx *= -0.8; ball.x = R_M;
+  }
+  if (ball.x > W - R_M) {
+    if (ball.y > gTop && ball.y < gBot) return goal('blue');
+    ball.vx *= -0.8; ball.x = W - R_M;
+  }
+
+  // Мяч от игроков
+  [blue, red].forEach(p => {
+    const d = dist(p, ball);
+    if (d < R_P + R_M) {
+      const a = Math.atan2(ball.y - p.y, ball.x - p.x);
+      ball.x = p.x + Math.cos(a)*(R_P+R_M+1);
+      ball.y = p.y + Math.sin(a)*(R_P+R_M+1);
+      ball.vx += Math.cos(a)*3.5; ball.vy += Math.sin(a)*3.5;
+    }
+  });
+}
+
+function dist(a, b) { return Math.hypot(a.x-b.x, a.y-b.y); }
+
+function draw() {
+  ctx.clearRect(0,0,W,H);
+  // Разметка
+  ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 3;
+  ctx.strokeRect(30, 30, W-60, H-60);
+  ctx.beginPath(); ctx.arc(W/2, H/2, 70, 0, 7); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(W/2, 30); ctx.lineTo(W/2, H-30); ctx.stroke();
+  // Штрафные
+  ctx.strokeRect(30, H/2-140, 110, 280);
+  ctx.strokeRect(W-140, H/2-140, 110, 280);
+  // Ворота
+  ctx.fillStyle = '#e53935';
+  ctx.fillRect(6, H/2-GOAL_H/2, 18, GOAL_H);
+  ctx.fillStyle = '#42a5f5';
+  ctx.fillRect(W-24, H/2-GOAL_H/2, 18, GOAL_H);
+  // Сетка
+  ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1;
+  for (let x = 6; x < 24; x += 5) { ctx.beginPath(); ctx.moveTo(x, H/2-GOAL_H/2); ctx.lineTo(x, H/2+GOAL_H/2); ctx.stroke(); }
+  for (let x = W-24; x < W-6; x += 5) { ctx.beginPath(); ctx.moveTo(x, H/2-GOAL_H/2); ctx.lineTo(x, H/2+GOAL_H/2); ctx.stroke(); }
+
+  // Игроки
+  ctx.fillStyle = '#2196f3';
+  ctx.beginPath(); ctx.arc(blue.x, blue.y, R_P, 0, 7); ctx.fill();
+  ctx.fillStyle = '#e53935';
+  ctx.beginPath(); ctx.arc(red.x, red.y, R_P, 0, 7); ctx.fill();
+
+  // Метка удара
+  if (dist(blue, ball) < R_P + R_M + 12 && running) {
+    ctx.setLineDash([5,5]); ctx.strokeStyle = '#ffd54f';
+    ctx.beginPath(); ctx.arc(ball.x, ball.y, R_M+8, 0, 7); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Мяч
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(ball.x, ball.y, R_M, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#333'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(ball.x, ball.y, R_M, 0, 7); ctx.stroke();
+  ctx.beginPath(); ctx.arc(ball.x, ball.y, R_M/2.5, 0, 7); ctx.stroke();
+}
+
+setInterval(() => {
+  if (running && timeLeft > 0) {
+    timeLeft--;
+    document.getElementById('timer').textContent = timeLeft;
+    if (timeLeft === 0) {
+      running = false;
+      showMsg(goals.blue > goals.red ? 'Победа синих!' : goals.red > goals.blue ? 'Победа красных!' : 'Ничья!');
+      setTimeout(() => {
+        goals.blue = goals.red = 0; timeLeft = 90;
+        document.getElementById('score').textContent = '0 : 0';
+        hideMsg(); resetBall(0);
+      }, 3000);
+    }
+  }
+}, 1000);
+
+(function loop() { update(); draw(); requestAnimationFrame(loop); })();
+</script>
+</body>
+</html>
